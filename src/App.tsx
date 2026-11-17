@@ -22,10 +22,12 @@ import { SublevelUtilityDock } from "./components/SublevelUtilityDock";
 import { LabExperimentsSection } from "./components/LabExperimentsSection";
 import { NetflixTheme } from "./components/netflix/NetflixTheme";
 import { NetflixIntro } from "./components/netflix/NetflixIntro";
+import { AgenticTourOverlay } from "./components/AgenticTourOverlay";
 import { netflixAudio } from "./utils/netflixAudio";
 
 export default function App() {
   const [resumeModalOpen, setResumeModalOpen] = useState(false);
+  const [agenticTourActive, setAgenticTourActive] = useState(false);
   // Check URL param ?theme=netflix or persisted selection
   const [themeMode, setThemeMode] = useState<"classic" | "netflix">(() => {
     if (typeof window !== "undefined") {
@@ -43,6 +45,7 @@ export default function App() {
   const [showNetflixIntro, setShowNetflixIntro] = useState(false);
 
   const handleSwitchToNetflix = () => {
+    setAgenticTourActive(false);
     // Mount Netflix theme and trigger cinematic TA-DUM intro
     setThemeMode("netflix");
     try {
@@ -72,6 +75,11 @@ export default function App() {
     }
   };
 
+  const handleStartAgenticTour = () => {
+    setResumeModalOpen(false);
+    setAgenticTourActive(true);
+  };
+
   return (
     <ErrorBoundary>
       {/* Netflix Intro Splash Animation (TA-DUM) */}
@@ -96,11 +104,17 @@ export default function App() {
           <Navbar
             onOpenResumePreview={() => setResumeModalOpen(true)}
             onSwitchToNetflix={handleSwitchToNetflix}
+            onStartAgenticTour={handleStartAgenticTour}
+            isTourActive={agenticTourActive}
           />
 
           {/* Main Content Sections */}
           <main className="flex flex-col w-full">
-            <HeroSection onOpenResumePreview={() => setResumeModalOpen(true)} />
+            <HeroSection
+              onOpenResumePreview={() => setResumeModalOpen(true)}
+              onStartAgenticTour={handleStartAgenticTour}
+              isTourActive={agenticTourActive}
+            />
             <AboutSection />
             <SkillsSection />
             <ProjectsSection />
@@ -112,10 +126,19 @@ export default function App() {
             <ContactSection />
           </main>
 
-          {/* Floating Sublevel OS Dock */}
-          <SublevelUtilityDock
-            onSwitchToNetflix={handleSwitchToNetflix}
-            onOpenResumePreview={() => setResumeModalOpen(true)}
+          {/* Floating Sublevel OS Dock (hidden cleanly when Agentic Tour HUD is active) */}
+          {!agenticTourActive && (
+            <SublevelUtilityDock
+              onSwitchToNetflix={handleSwitchToNetflix}
+              onOpenResumePreview={() => setResumeModalOpen(true)}
+              onStartAgenticTour={handleStartAgenticTour}
+            />
+          )}
+
+          {/* Reverse-Engineered Swarm Rebuild Agentic Tour Engine */}
+          <AgenticTourOverlay
+            isActive={agenticTourActive}
+            onExit={() => setAgenticTourActive(false)}
           />
 
           {/* Footer */}

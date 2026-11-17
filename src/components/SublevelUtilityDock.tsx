@@ -1,15 +1,17 @@
 import React, { useState, useEffect } from "react";
-import { FileDown, Film } from "lucide-react";
+import { FileDown, Film, MousePointer2 } from "lucide-react";
 import { generateResumePDF } from "../utils/resumePdf";
 
 interface SublevelUtilityDockProps {
   onSwitchToNetflix: () => void;
   onOpenResumePreview: () => void;
+  onStartAgenticTour?: () => void;
 }
 
 export const SublevelUtilityDock: React.FC<SublevelUtilityDockProps> = ({
   onSwitchToNetflix,
   onOpenResumePreview,
+  onStartAgenticTour,
 }) => {
   const [activeSection, setActiveSection] = useState("home");
   const [time, setTime] = useState("");
@@ -105,9 +107,25 @@ export const SublevelUtilityDock: React.FC<SublevelUtilityDockProps> = ({
         {/* Actions separator */}
         <div className="h-5 w-[1px] bg-amber-500/20 hidden sm:block" />
 
+        {/* Agentic Tour Quick Action */}
+        {onStartAgenticTour && (
+          <button
+            type="button"
+            onClick={onStartAgenticTour}
+            title="Launch Swarm Rebuild Agentic Tour"
+            className="px-2.5 py-1.5 rounded-none bg-amber-400 hover:bg-amber-300 text-black font-mono font-bold transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-[0_0_12px_rgba(251,191,36,0.3)] border border-amber-300"
+          >
+            <MousePointer2 className="w-3.5 h-3.5" />
+            <span className="text-[10px] tracking-wider">TAKE AN AGENTIC TOUR</span>
+          </button>
+        )}
+
         {/* Resume Quick Action */}
         <button
-          onClick={generateResumePDF}
+          onClick={() => {
+            if (onOpenResumePreview) onOpenResumePreview();
+            else generateResumePDF();
+          }}
           title="Download Candidate Resume PDF"
           className="px-2.5 py-1.5 rounded-none bg-[#09090c] hover:bg-neutral-800 text-neutral-200 border border-amber-500/30 hover:border-amber-400 transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
         >

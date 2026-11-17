@@ -1,14 +1,20 @@
 import React from "react";
-import { ArrowRight, FileDown, Mail } from "lucide-react";
+import { ArrowRight, FileDown, Mail, MousePointer2 } from "lucide-react";
 import { PERSONAL_INFO } from "../data/portfolioData";
 import { generateResumePDF } from "../utils/resumePdf";
 import { SplineSceneBasic } from "@/components/ui/demo";
 
 interface HeroSectionProps {
   onOpenResumePreview?: () => void;
+  onStartAgenticTour?: () => void;
+  isTourActive?: boolean;
 }
 
-export const HeroSection: React.FC<HeroSectionProps> = ({ onOpenResumePreview }) => {
+export const HeroSection: React.FC<HeroSectionProps> = ({
+  onOpenResumePreview,
+  onStartAgenticTour,
+  isTourActive = false,
+}) => {
   const scrollToSection = (id: string) => {
     const el = document.getElementById(id);
     if (el) el.scrollIntoView({ behavior: "smooth" });
@@ -79,32 +85,46 @@ export const HeroSection: React.FC<HeroSectionProps> = ({ onOpenResumePreview })
               Exploring practical applications of AI and autonomous pipelines to simplify enterprise workflows, solve customer problems, and build robust digital experiences.
             </p>
 
-            {/* Three Action Buttons — Sharp Corners & Gold Accents */}
-            <div className="flex flex-col min-[480px]:flex-row items-stretch min-[480px]:items-center gap-3 mb-8 w-full sm:w-auto">
+            {/* Action Buttons — Sharp Corners & Gold Accents */}
+            <div className="flex flex-wrap items-stretch sm:items-center gap-3 mb-8 w-full">
               {/* Button 1: View My Work */}
               <button
                 onClick={() => scrollToSection("projects")}
-                className="px-5 sm:px-6 py-3 min-h-[46px] rounded-none font-bold text-xs sm:text-sm bg-gradient-to-r from-amber-400 via-yellow-500 to-amber-600 text-black hover:shadow-[0_0_25px_rgba(212,175,55,0.45)] active:scale-[0.98] transition-all flex items-center justify-center gap-2 group cursor-pointer border border-amber-300/50"
+                className="px-5 sm:px-6 py-3 min-h-[46px] rounded-none font-bold text-xs sm:text-sm bg-gradient-to-r from-amber-400 via-yellow-500 to-amber-600 text-black hover:shadow-[0_0_25px_rgba(212,175,55,0.45)] active:scale-[0.98] transition-all flex items-center justify-center gap-2 group cursor-pointer border border-amber-300/50 whitespace-nowrap shrink-0"
               >
                 <span>View My Work</span>
                 <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
               </button>
 
-              {/* Button 2: Download Resume */}
+              {/* Button 2: TAKE AN AGENTIC TOUR */}
+              {onStartAgenticTour && (
+                <button
+                  type="button"
+                  onClick={onStartAgenticTour}
+                  disabled={isTourActive}
+                  className="px-5 py-3 min-h-[46px] rounded-none font-mono font-bold text-xs tracking-wider bg-[#0b0b10] text-amber-300 hover:bg-amber-400 hover:text-black border border-amber-400/70 shadow-[0_0_20px_rgba(212,175,55,0.22)] hover:shadow-[0_0_28px_rgba(251,191,36,0.45)] active:scale-[0.98] transition-all flex items-center justify-center gap-2 cursor-pointer group whitespace-nowrap shrink-0 disabled:opacity-60"
+                >
+                  <MousePointer2 className="w-4 h-4 text-amber-400 group-hover:text-black group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all" />
+                  <span>TAKE AN AGENTIC TOUR</span>
+                </button>
+              )}
+
+              {/* Button 3: Download Resume */}
               <button
                 onClick={() => {
-                  generateResumePDF();
+                  if (onOpenResumePreview) onOpenResumePreview();
+                  else generateResumePDF();
                 }}
-                className="px-5 sm:px-6 py-3 min-h-[46px] rounded-none font-semibold text-xs sm:text-sm bespoke-card text-white hover:border-amber-400 hover:text-amber-200 active:scale-[0.98] transition-all flex items-center justify-center gap-2 cursor-pointer shadow-sm group border-amber-500/30"
+                className="px-5 sm:px-6 py-3 min-h-[46px] rounded-none font-semibold text-xs sm:text-sm bespoke-card text-white hover:border-amber-400 hover:text-amber-200 active:scale-[0.98] transition-all flex items-center justify-center gap-2 cursor-pointer shadow-sm group border-amber-500/30 whitespace-nowrap shrink-0"
               >
                 <FileDown className="w-4 h-4 text-amber-400 group-hover:scale-110 transition-transform" />
                 <span>Resume PDF</span>
               </button>
 
-              {/* Button 3: Subtle Contact Me */}
+              {/* Button 4: Subtle Contact Me */}
               <button
                 onClick={() => scrollToSection("contact")}
-                className="px-4 py-3 min-h-[46px] rounded-none font-medium text-xs sm:text-sm text-neutral-400 hover:text-white hover:bg-white/[0.04] border border-amber-500/20 hover:border-amber-400/40 active:scale-[0.98] transition-all flex items-center justify-center gap-2 cursor-pointer"
+                className="px-4 py-3 min-h-[46px] rounded-none font-medium text-xs sm:text-sm text-neutral-400 hover:text-white hover:bg-white/[0.04] border border-amber-500/20 hover:border-amber-400/40 active:scale-[0.98] transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Mail className="w-4 h-4 text-amber-400" />
                 <span>Contact Me</span>

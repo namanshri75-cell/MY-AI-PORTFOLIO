@@ -11,10 +11,13 @@ export interface SplineSceneProps {
 
 export function SplineScene({ scene, className, onLoad }: SplineSceneProps) {
   return (
-    <Suspense 
+    <Suspense
       fallback={
-        <div className="w-full h-full flex items-center justify-center">
-          <span className="w-8 h-8 rounded-full border-2 border-cyan-400 border-t-transparent animate-spin"></span>
+        <div className="w-full h-full flex flex-col items-center justify-center gap-3 bg-[#050507]">
+          <span className="w-8 h-8 rounded-none border-2 border-amber-400 border-t-transparent animate-spin" />
+          <span className="text-[10px] font-mono uppercase tracking-widest text-amber-300/80">
+            Loading 3D Core...
+          </span>
         </div>
       }
     >

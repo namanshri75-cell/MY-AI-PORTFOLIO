@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { Sparkles, Workflow, Bot, Cpu, Network, Layers } from "lucide-react";
+import { getDevicePerfProfile, useElementVisibility } from "../utils/devicePerf";
 
 export const About3DCube: React.FC = () => {
   const [rotX, setRotX] = useState(-15);
@@ -7,16 +8,27 @@ export const About3DCube: React.FC = () => {
   const [isHovered, setIsHovered] = useState(false);
   const [activeFace, setActiveFace] = useState<string>("AI");
   const touchStartRef = React.useRef<{ x: number; y: number } | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const isVisible = useElementVisibility(containerRef, "120px");
+  const perf = getDevicePerfProfile();
 
-  // Continuous subtle rotation when not hovered or touched
+  // Smooth rAF rotation only when visible, unhovered, and motion is allowed
   useEffect(() => {
-    if (isHovered) return;
-    const interval = setInterval(() => {
-      setRotY((prev) => (prev + 0.6) % 360);
-      setRotX((prev) => Math.sin(Date.now() * 0.001) * 12);
-    }, 25);
-    return () => clearInterval(interval);
-  }, [isHovered]);
+    if (isHovered || !isVisible || perf.prefersReducedMotion) return;
+    let rafId = 0;
+    let lastTime = performance.now();
+
+    const tick = (now: number) => {
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+      setRotY((prev) => (prev + dt * 24) % 360);
+      setRotX(Math.sin(now * 0.001) * 12);
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [isHovered, isVisible, perf.prefersReducedMotion]);
 
   const handleTouchStart = (e: React.TouchEvent) => {
     setIsHovered(true);
@@ -104,6 +116,7 @@ export const About3DCube: React.FC = () => {
 
   return (
     <div
+      ref={containerRef}
       className="relative flex flex-col items-center justify-center p-5 sm:p-8 rounded-none bg-gradient-to-b from-[#09090c] to-[#040406] border border-amber-500/30 backdrop-blur-xl shadow-2xl overflow-hidden group select-none touch-pan-y"
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}

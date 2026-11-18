@@ -6,6 +6,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
+import { getDevicePerfProfile } from '@/src/utils/devicePerf'
 
 export type AgenticFactory3DProps = {
   height?: number | string
@@ -256,7 +257,8 @@ function initMachineScene(
   try {
     const TAU = Math.PI * 2
     const embedded = options.embedded
-    const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches
+    const perf = getDevicePerfProfile()
+    const reduceMotion = perf.prefersReducedMotion
     // Premium Black & Gold Palette
     const palette = { amber: 0xd4af37, goldLight: 0xffdf78, white: 0xf5f3ea, dark: 0x090a0c, steel: 0x484236 }
     const scene = new THREE.Scene()
@@ -264,7 +266,7 @@ function initMachineScene(
     let renderer: THREE.WebGLRenderer
     try {
       renderer = new THREE.WebGLRenderer({
-        antialias: true,
+        antialias: perf.enableAntialias,
         alpha: true,
         powerPreference: 'high-performance',
       })
@@ -275,7 +277,7 @@ function initMachineScene(
       throw e
     }
     renderer.setClearColor(0x000000, 0)
-    renderer.setPixelRatio(Math.min(devicePixelRatio, frameWidth() < 900 ? 1.5 : 1.75))
+    renderer.setPixelRatio(perf.maxDpr)
     renderer.setSize(frameWidth(), frameHeight())
     renderer.outputColorSpace = THREE.SRGBColorSpace
     renderer.toneMapping = THREE.ACESFilmicToneMapping
@@ -309,7 +311,7 @@ function initMachineScene(
     const key = new THREE.DirectionalLight(0xfffaed, 4.2)
     key.position.set(-4, 12, 7)
     key.castShadow = true
-    key.shadow.mapSize.set(2048, 2048)
+    key.shadow.mapSize.set(perf.shadowMapSize, perf.shadowMapSize)
     Object.assign(key.shadow.camera, {
       left: -10,
       right: 10,
@@ -1312,16 +1314,39 @@ function initMachineScene(
       focusStation(s.id)
       options.onStation?.(s.id as StationId)
     })
+    let prevJourney = -1,
+      lastFrame = performance.now()
+    let rafId = 0
+    let rafRunning = false
+
+    const scheduleFrame = () => {
+      if (!rafRunning && visible && !contextLost) {
+        rafRunning = true
+        lastFrame = performance.now()
+        rafId = requestAnimationFrame(animate)
+      }
+    }
+
+    const stopFrame = () => {
+      rafRunning = false
+      if (rafId) {
+        cancelAnimationFrame(rafId)
+        rafId = 0
+      }
+    }
+
     listen(document, 'visibilitychange', () => {
       visible = !document.hidden
-      lastFrame = performance.now()
+      if (visible) scheduleFrame()
+      else stopFrame()
     })
     const observer = new IntersectionObserver(
       (entries) => {
         visible = entries[0].isIntersecting && !document.hidden
-        lastFrame = performance.now()
+        if (visible) scheduleFrame()
+        else stopFrame()
       },
-      { threshold: 0.01 }
+      { rootMargin: '140px', threshold: 0.01 }
     )
     observer.observe(renderer.domElement)
     cleanups.push(() => observer.disconnect())
@@ -1335,14 +1360,16 @@ function initMachineScene(
       ['Enterprise App Deployment', 'Storefront · Real-time executive dashboard'],
       ['Automated Action Complete', 'Checkout · CRM updated, email sent, 100% SLA'],
     ]
-    let prevJourney = -1,
-      lastFrame = performance.now()
-    let rafId = 0
+
     function animate(now: number) {
+      if (!visible || contextLost) {
+        rafRunning = false
+        rafId = 0
+        return
+      }
       rafId = requestAnimationFrame(animate)
       const dt = Math.max(0, Math.min((now - lastFrame) / 1000, 0.045))
       lastFrame = now
-      if (!visible || contextLost) return
       if (playing) {
         simTime += dt
         flightTime += dt
@@ -1486,9 +1513,10 @@ function initMachineScene(
         options.onReady?.()
       }
     }
+    rafRunning = true
     rafId = requestAnimationFrame(animate)
     cleanups.push(() => {
-      cancelAnimationFrame(rafId)
+      stopFrame()
       controls.dispose()
       scene.traverse((object) => {
         const mesh = object as THREE.Mesh

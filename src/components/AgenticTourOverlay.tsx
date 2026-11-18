@@ -18,6 +18,7 @@ import {
   SectionBlueprint,
 } from "../utils/swarmBlueprint";
 import { swarmAudio } from "../utils/swarmAudio";
+import { getDevicePerfProfile } from "../utils/devicePerf";
 
 interface AgenticTourOverlayProps {
   isActive: boolean;
@@ -50,12 +51,7 @@ interface ActiveTaskRunner {
   lastTypedCount: number;
 }
 
-interface ActiveTextGhost {
-  id: string;
-  rect: { left: number; top: number; width: number; height: number };
-  visibleText: string;
-  style: NonNullable<BuildTask["textStyle"]>;
-}
+const TEXT_GHOST_POOL_SIZE = 3;
 
 const INITIAL_AGENTS: AgentCursorState[] = [
   {
@@ -168,7 +164,11 @@ export const AgenticTourOverlay: React.FC<AgenticTourOverlayProps> = ({
     media: null,
   });
 
-  const [textGhosts, setTextGhosts] = useState<ActiveTextGhost[]>([]);
+  const textGhostBoxRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const textGhostSpanRefs = useRef<Array<HTMLSpanElement | null>>([]);
+  const textGhostLastTaskIdRef = useRef<Array<string | null>>(
+    Array.from({ length: TEXT_GHOST_POOL_SIZE }, () => null)
+  );
 
   const pausedRef = useRef(isPaused);
   const speedRef = useRef(speed);
@@ -265,6 +265,7 @@ export const AgenticTourOverlay: React.FC<AgenticTourOverlayProps> = ({
 
       let nextTaskIndex = 0;
       let completedTasksCount = 0;
+      let lastReportedPercent = -1;
       const activeRunners: ActiveTaskRunner[] = [];
       const recentlySnapped: Array<{
         rect: { left: number; top: number; width: number; height: number };
@@ -274,14 +275,32 @@ export const AgenticTourOverlay: React.FC<AgenticTourOverlayProps> = ({
       let finishTimestamp: number | null = null;
       let lastFrameTime = performance.now();
       let currentScrollY = window.scrollY;
+      let currentScrollX = window.scrollX;
       let flockPhase = 0;
 
+      const perf = getDevicePerfProfile();
       const canvas = canvasRef.current;
       const ctx = canvas?.getContext("2d") || null;
 
+      // Refresh cached document coordinates without doing per-frame getBoundingClientRect
+      const refreshTaskRects = (tasksToRefresh: BuildTask[]) => {
+        const sx = window.scrollX;
+        const sy = window.scrollY;
+        for (let t = 0; t < tasksToRefresh.length; t++) {
+          const tsk = tasksToRefresh[t];
+          const r = tsk.element.getBoundingClientRect();
+          tsk.rect = {
+            x: r.left + sx,
+            y: r.top + sy,
+            width: Math.max(8, r.width),
+            height: Math.max(4, r.height),
+          };
+        }
+      };
+
       const resizeCanvas = () => {
         if (!canvas) return;
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const dpr = perf.canvasDprCap;
         canvas.width = Math.floor(window.innerWidth * dpr);
         canvas.height = Math.floor(window.innerHeight * dpr);
         canvas.style.width = `${window.innerWidth}px`;
@@ -289,9 +308,24 @@ export const AgenticTourOverlay: React.FC<AgenticTourOverlayProps> = ({
         if (ctx) {
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         }
+        refreshTaskRects(allTasks);
       };
       resizeCanvas();
       window.addEventListener("resize", resizeCanvas);
+
+      let resizeObserver: ResizeObserver | null = null;
+      let resizeRafPending = false;
+      if (typeof ResizeObserver !== "undefined" && document.body) {
+        resizeObserver = new ResizeObserver(() => {
+          if (resizeRafPending) return;
+          resizeRafPending = true;
+          requestAnimationFrame(() => {
+            resizeRafPending = false;
+            refreshTaskRects(allTasks);
+          });
+        });
+        resizeObserver.observe(document.body);
+      }
 
       const assignNextTasks = (now: number) => {
         // Allow up to 2 concurrent runners within the same section (or sequential across section transitions)
@@ -317,6 +351,15 @@ export const AgenticTourOverlay: React.FC<AgenticTourOverlayProps> = ({
             swarmAudio.playSectionComplete();
           }
           setCurrentSectionTitle(candidate.sectionTitle);
+
+          // Single clean rect measurement upon task activation (never inside 60fps loop)
+          const freshRect = candidate.element.getBoundingClientRect();
+          candidate.rect = {
+            x: freshRect.left + window.scrollX,
+            y: freshRect.top + window.scrollY,
+            width: Math.max(8, freshRect.width),
+            height: Math.max(4, freshRect.height),
+          };
 
           // Set element into active construction state
           if (candidate.kind === "text") {
@@ -350,11 +393,10 @@ export const AgenticTourOverlay: React.FC<AgenticTourOverlayProps> = ({
           ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
         }
 
-        // Update auto-scroll smoothly toward primary active task
+        // Update auto-scroll smoothly toward primary active task using cached doc coords (0 reflow)
         if (!paused && activeRunners.length > 0 && finishTimestamp === null) {
           const lead = activeRunners[0].task;
-          const liveRect = lead.element.getBoundingClientRect();
-          const docTop = liveRect.top + window.scrollY;
+          const docTop = lead.rect.y;
           const maxScroll = Math.max(
             0,
             document.documentElement.scrollHeight - window.innerHeight
@@ -368,8 +410,10 @@ export const AgenticTourOverlay: React.FC<AgenticTourOverlayProps> = ({
             currentScrollY += scrollDelta * Math.min(1, rawDt * 4.5 * currentSpeed);
             window.scrollTo(0, currentScrollY);
           }
+          currentScrollX = window.scrollX;
         } else {
           currentScrollY = window.scrollY;
+          currentScrollX = window.scrollX;
         }
 
         // Assign pending tasks if slots free
@@ -383,7 +427,7 @@ export const AgenticTourOverlay: React.FC<AgenticTourOverlayProps> = ({
           a.actionTag = null;
         });
 
-        const nextTextGhosts: ActiveTextGhost[] = [];
+        let ghostPoolIdx = 0;
 
         // Advance active runners and render their drafting geometry
         for (let i = activeRunners.length - 1; i >= 0; i--) {
@@ -402,7 +446,12 @@ export const AgenticTourOverlay: React.FC<AgenticTourOverlayProps> = ({
           const p = runner.progress;
           // Smooth cubic ease-out for drafting motion
           const ease = 1 - Math.pow(1 - p, 3);
-          const rect = task.element.getBoundingClientRect();
+          const rectLeft = task.rect.x - currentScrollX;
+          const rectTop = task.rect.y - currentScrollY;
+          const rectWidth = task.rect.width;
+          const rectHeight = task.rect.height;
+          const rectRight = rectLeft + rectWidth;
+          const rectBottom = rectTop + rectHeight;
 
           // Render per task kind
           if (task.kind === "box") {
@@ -411,44 +460,46 @@ export const AgenticTourOverlay: React.FC<AgenticTourOverlayProps> = ({
               swarmAudio.playBoxStart();
             }
 
-            const curW = rect.width * ease;
-            const curH = rect.height * ease;
-            agent.targetX = rect.left + curW;
-            agent.targetY = rect.top + curH;
+            const curW = rectWidth * ease;
+            const curH = rectHeight * ease;
+            agent.targetX = rectLeft + curW;
+            agent.targetY = rectTop + curH;
             agent.actionTag = `${Math.round(curW)} × ${Math.round(curH)}`;
 
             if (ctx) {
-              // Full-screen faint architectural crosshairs
               ctx.save();
-              ctx.strokeStyle = "rgba(251, 191, 36, 0.16)";
-              ctx.lineWidth = 1;
-              ctx.setLineDash([4, 4]);
-              ctx.beginPath();
-              ctx.moveTo(0, agent.targetY);
-              ctx.lineTo(window.innerWidth, agent.targetY);
-              ctx.moveTo(agent.targetX, 0);
-              ctx.lineTo(agent.targetX, window.innerHeight);
-              ctx.stroke();
+              // Full-screen faint architectural crosshairs (skip on low-tier GPUs)
+              if (perf.tier !== "low") {
+                ctx.strokeStyle = "rgba(251, 191, 36, 0.16)";
+                ctx.lineWidth = 1;
+                ctx.setLineDash([4, 4]);
+                ctx.beginPath();
+                ctx.moveTo(0, agent.targetY);
+                ctx.lineTo(window.innerWidth, agent.targetY);
+                ctx.moveTo(agent.targetX, 0);
+                ctx.lineTo(agent.targetX, window.innerHeight);
+                ctx.stroke();
+              }
 
               // Active dragged wireframe box
               ctx.setLineDash([]);
               ctx.strokeStyle = "rgba(251, 191, 36, 0.85)";
               ctx.lineWidth = 1.5;
               ctx.fillStyle = "rgba(212, 175, 55, 0.04)";
-              ctx.fillRect(rect.left, rect.top, curW, curH);
-              ctx.strokeRect(rect.left, rect.top, curW, curH);
+              ctx.fillRect(rectLeft, rectTop, curW, curH);
+              ctx.strokeRect(rectLeft, rectTop, curW, curH);
 
               // Corner registration ticks
               const tick = 7;
               ctx.strokeStyle = "#fde68a";
               ctx.lineWidth = 2;
               ctx.beginPath();
-              ctx.moveTo(rect.left, rect.top + tick);
-              ctx.lineTo(rect.left, rect.top);
-              ctx.lineTo(rect.left + tick, rect.top);
-              ctx.moveTo(rect.left + curW - tick, rect.top + curH);
-              ctx.lineTo(rect.left + curW, rect.top + curH);
-              ctx.lineTo(rect.left + curW, rect.top + curH - tick);
+              ctx.moveTo(rectLeft, rectTop + tick);
+              ctx.lineTo(rectLeft, rectTop);
+              ctx.lineTo(rectLeft + tick, rectTop);
+              ctx.moveTo(rectLeft + curW - tick, rectTop + curH);
+              ctx.lineTo(rectLeft + curW, rectTop + curH);
+              ctx.lineTo(rectLeft + curW, rectTop + curH - tick);
               ctx.stroke();
               ctx.restore();
             }
@@ -461,20 +512,20 @@ export const AgenticTourOverlay: React.FC<AgenticTourOverlayProps> = ({
             // Determine source sibling location (fallback to left offset)
             const srcLeft =
               task.sourceRect !== undefined
-                ? rect.left - (task.rect.x - task.sourceRect.x)
-                : rect.left - rect.width - 24;
+                ? task.sourceRect.x - currentScrollX
+                : rectLeft - rectWidth - 24;
             const srcTop =
               task.sourceRect !== undefined
-                ? rect.top - (task.rect.y - task.sourceRect.y)
-                : rect.top;
+                ? task.sourceRect.y - currentScrollY
+                : rectTop;
 
             // Arc interpolation for Option-drag feel
             const arcOffset = Math.sin(p * Math.PI) * -32;
-            const curLeft = srcLeft + (rect.left - srcLeft) * ease;
-            const curTop = srcTop + (rect.top - srcTop) * ease + arcOffset;
+            const curLeft = srcLeft + (rectLeft - srcLeft) * ease;
+            const curTop = srcTop + (rectTop - srcTop) * ease + arcOffset;
 
-            agent.targetX = curLeft + rect.width * 0.5;
-            agent.targetY = curTop + rect.height * 0.5;
+            agent.targetX = curLeft + rectWidth * 0.5;
+            agent.targetY = curTop + rectHeight * 0.5;
             agent.actionTag = "⌥ Drag Clone";
 
             if (ctx) {
@@ -484,10 +535,10 @@ export const AgenticTourOverlay: React.FC<AgenticTourOverlayProps> = ({
               ctx.lineWidth = 1.25;
               ctx.setLineDash([5, 4]);
               ctx.beginPath();
-              ctx.moveTo(srcLeft + rect.width * 0.5, srcTop + rect.height * 0.5);
+              ctx.moveTo(srcLeft + rectWidth * 0.5, srcTop + rectHeight * 0.5);
               ctx.quadraticCurveTo(
-                (srcLeft + rect.left) * 0.5 + rect.width * 0.5,
-                (srcTop + rect.top) * 0.5 + rect.height * 0.5 - 45,
+                (srcLeft + rectLeft) * 0.5 + rectWidth * 0.5,
+                (srcTop + rectTop) * 0.5 + rectHeight * 0.5 - 45,
                 agent.targetX,
                 agent.targetY
               );
@@ -498,8 +549,8 @@ export const AgenticTourOverlay: React.FC<AgenticTourOverlayProps> = ({
               ctx.fillStyle = "rgba(251, 191, 36, 0.08)";
               ctx.strokeStyle = "#fbbf24";
               ctx.lineWidth = 1.5;
-              ctx.fillRect(curLeft, curTop, rect.width, rect.height);
-              ctx.strokeRect(curLeft, curTop, rect.width, rect.height);
+              ctx.fillRect(curLeft, curTop, rectWidth, rectHeight);
+              ctx.strokeRect(curLeft, curTop, rectWidth, rectHeight);
               ctx.restore();
             }
           } else if (task.kind === "text") {
@@ -511,24 +562,34 @@ export const AgenticTourOverlay: React.FC<AgenticTourOverlayProps> = ({
             }
 
             const visibleText = fullText.slice(0, charCount);
-            if (task.textStyle) {
-              nextTextGhosts.push({
-                id: task.id,
-                rect: {
-                  left: rect.left,
-                  top: rect.top,
-                  width: rect.width,
-                  height: rect.height,
-                },
-                visibleText,
-                style: task.textStyle,
-              });
+            if (task.textStyle && ghostPoolIdx < TEXT_GHOST_POOL_SIZE) {
+              const boxEl = textGhostBoxRefs.current[ghostPoolIdx];
+              const spanEl = textGhostSpanRefs.current[ghostPoolIdx];
+              if (boxEl && spanEl) {
+                boxEl.style.display = "block";
+                boxEl.style.transform = `translate3d(${rectLeft.toFixed(1)}px, ${rectTop.toFixed(1)}px, 0)`;
+                boxEl.style.width = `${rectWidth + 12}px`;
+
+                if (textGhostLastTaskIdRef.current[ghostPoolIdx] !== task.id) {
+                  textGhostLastTaskIdRef.current[ghostPoolIdx] = task.id;
+                  boxEl.style.fontFamily = task.textStyle.fontFamily;
+                  boxEl.style.fontSize = task.textStyle.fontSize;
+                  boxEl.style.fontWeight = task.textStyle.fontWeight;
+                  boxEl.style.lineHeight = task.textStyle.lineHeight;
+                  boxEl.style.letterSpacing = task.textStyle.letterSpacing;
+                  boxEl.style.textTransform = task.textStyle.textTransform;
+                  boxEl.style.textAlign = task.textStyle.textAlign;
+                  boxEl.style.color = task.textStyle.color;
+                }
+                spanEl.textContent = visibleText;
+                ghostPoolIdx++;
+              }
             }
 
             // Cursor sweeps smoothly along the active typing edge
-            const approxLineProgress = Math.min(0.96, (charCount / Math.max(1, fullText.length)));
-            agent.targetX = rect.left + Math.min(rect.width, rect.width * approxLineProgress + 10);
-            agent.targetY = rect.top + rect.height * 0.55;
+            const approxLineProgress = Math.min(0.96, charCount / Math.max(1, fullText.length));
+            agent.targetX = rectLeft + Math.min(rectWidth, rectWidth * approxLineProgress + 10);
+            agent.targetY = rectTop + rectHeight * 0.55;
             agent.actionTag = `Typing ${Math.round(p * 100)}%`;
 
             if (ctx) {
@@ -538,8 +599,8 @@ export const AgenticTourOverlay: React.FC<AgenticTourOverlayProps> = ({
               ctx.lineWidth = 1;
               ctx.setLineDash([3, 3]);
               ctx.beginPath();
-              ctx.moveTo(rect.left - 16, rect.bottom + 2);
-              ctx.lineTo(rect.right + 16, rect.bottom + 2);
+              ctx.moveTo(rectLeft - 16, rectBottom + 2);
+              ctx.lineTo(rectRight + 16, rectBottom + 2);
               ctx.stroke();
               ctx.restore();
             }
@@ -549,9 +610,9 @@ export const AgenticTourOverlay: React.FC<AgenticTourOverlayProps> = ({
               swarmAudio.playGuideSnap();
             }
 
-            const curW = rect.width * ease;
-            agent.targetX = rect.left + curW;
-            agent.targetY = rect.top + rect.height * 0.5;
+            const curW = rectWidth * ease;
+            agent.targetX = rectLeft + curW;
+            agent.targetY = rectTop + rectHeight * 0.5;
             agent.actionTag = "Align 0px";
 
             if (ctx) {
@@ -561,8 +622,8 @@ export const AgenticTourOverlay: React.FC<AgenticTourOverlayProps> = ({
               ctx.lineWidth = 1;
               ctx.setLineDash([6, 4]);
               ctx.beginPath();
-              ctx.moveTo(0, rect.top);
-              ctx.lineTo(window.innerWidth, rect.top);
+              ctx.moveTo(0, rectTop);
+              ctx.lineTo(window.innerWidth, rectTop);
               ctx.stroke();
 
               // Ruler tick marks along the line
@@ -570,14 +631,14 @@ export const AgenticTourOverlay: React.FC<AgenticTourOverlayProps> = ({
               ctx.strokeStyle = "#fbbf24";
               ctx.lineWidth = 2;
               ctx.beginPath();
-              ctx.moveTo(rect.left, rect.top);
-              ctx.lineTo(rect.left + curW, rect.top);
+              ctx.moveTo(rectLeft, rectTop);
+              ctx.lineTo(rectLeft + curW, rectTop);
               ctx.stroke();
 
-              for (let tx = rect.left; tx <= rect.left + curW; tx += 12) {
+              for (let tx = rectLeft; tx <= rectLeft + curW; tx += 12) {
                 ctx.beginPath();
-                ctx.moveTo(tx, rect.top - 4);
-                ctx.lineTo(tx, rect.top);
+                ctx.moveTo(tx, rectTop - 4);
+                ctx.lineTo(tx, rectTop);
                 ctx.stroke();
               }
               ctx.restore();
@@ -588,32 +649,32 @@ export const AgenticTourOverlay: React.FC<AgenticTourOverlayProps> = ({
               swarmAudio.playBoxStart();
             }
 
-            const scanY = rect.top + rect.height * ease;
-            agent.targetX = rect.left + rect.width * (0.2 + 0.6 * ease);
+            const scanY = rectTop + rectHeight * ease;
+            agent.targetX = rectLeft + rectWidth * (0.2 + 0.6 * ease);
             agent.targetY = scanY;
-            agent.actionTag = `3D Frame · ${Math.round(rect.width)}×${Math.round(rect.height)}`;
+            agent.actionTag = `3D Frame · ${Math.round(rectWidth)}×${Math.round(rectHeight)}`;
 
             if (ctx) {
               ctx.save();
               // Blueprint frame + diagonal CAD X
               ctx.strokeStyle = "rgba(251, 191, 36, 0.6)";
               ctx.lineWidth = 1.5;
-              ctx.strokeRect(rect.left, rect.top, rect.width, rect.height);
+              ctx.strokeRect(rectLeft, rectTop, rectWidth, rectHeight);
 
               ctx.strokeStyle = "rgba(212, 175, 55, 0.18)";
               ctx.beginPath();
-              ctx.moveTo(rect.left, rect.top);
-              ctx.lineTo(rect.right, rect.bottom);
-              ctx.moveTo(rect.right, rect.top);
-              ctx.lineTo(rect.left, rect.bottom);
+              ctx.moveTo(rectLeft, rectTop);
+              ctx.lineTo(rectRight, rectBottom);
+              ctx.moveTo(rectRight, rectTop);
+              ctx.lineTo(rectLeft, rectBottom);
               ctx.stroke();
 
               // Luminous gold scanline sweep
-              const grad = ctx.createLinearGradient(rect.left, scanY - 12, rect.left, scanY + 2);
+              const grad = ctx.createLinearGradient(rectLeft, scanY - 12, rectLeft, scanY + 2);
               grad.addColorStop(0, "rgba(251, 191, 36, 0)");
               grad.addColorStop(1, "rgba(251, 191, 36, 0.75)");
               ctx.fillStyle = grad;
-              ctx.fillRect(rect.left, Math.max(rect.top, scanY - 12), rect.width, 14);
+              ctx.fillRect(rectLeft, Math.max(rectTop, scanY - 12), rectWidth, 14);
               ctx.restore();
             }
           }
@@ -626,22 +687,31 @@ export const AgenticTourOverlay: React.FC<AgenticTourOverlayProps> = ({
             }
             recentlySnapped.push({
               rect: {
-                left: rect.left,
-                top: rect.top,
-                width: rect.width,
-                height: rect.height,
+                left: rectLeft,
+                top: rectTop,
+                width: rectWidth,
+                height: rectHeight,
               },
               alpha: 0.9,
             });
             activeRunners.splice(i, 1);
             completedTasksCount++;
-            setProgressPercent(
-              Math.min(100, Math.round((completedTasksCount / allTasks.length) * 100))
-            );
+            const nextPct = Math.min(100, Math.round((completedTasksCount / allTasks.length) * 100));
+            if (nextPct !== lastReportedPercent) {
+              lastReportedPercent = nextPct;
+              setProgressPercent(nextPct);
+            }
           }
         }
 
-        setTextGhosts(nextTextGhosts);
+        // Hide unused pooled text ghost slots without triggering React state updates
+        for (let g = ghostPoolIdx; g < TEXT_GHOST_POOL_SIZE; g++) {
+          const boxEl = textGhostBoxRefs.current[g];
+          if (boxEl && boxEl.style.display !== "none") {
+            boxEl.style.display = "none";
+            textGhostLastTaskIdRef.current[g] = null;
+          }
+        }
 
         // Fade out snap flash borders
         if (ctx) {
@@ -680,13 +750,10 @@ export const AgenticTourOverlay: React.FC<AgenticTourOverlayProps> = ({
           finishTimestamp !== null
             ? mouseRef.current
             : activeRunners[0]
-            ? (() => {
-                const r = activeRunners[0].task.element.getBoundingClientRect();
-                return {
-                  x: r.left + r.width * 0.5,
-                  y: r.top + r.height * 0.5,
-                };
-              })()
+            ? {
+                x: activeRunners[0].task.rect.x - currentScrollX + activeRunners[0].task.rect.width * 0.5,
+                y: activeRunners[0].task.rect.y - currentScrollY + activeRunners[0].task.rect.height * 0.5,
+              }
             : { x: window.innerWidth * 0.5, y: window.innerHeight * 0.4 };
 
         agents.forEach((agent, idx) => {
@@ -754,10 +821,13 @@ export const AgenticTourOverlay: React.FC<AgenticTourOverlayProps> = ({
 
       rafId = requestAnimationFrame(step);
 
-      // Store resize cleanup on window
+      // Store resize cleanup
       (canvasRef as React.MutableRefObject<HTMLCanvasElement | null> & {
         __cleanupResize?: () => void;
-      }).__cleanupResize = () => window.removeEventListener("resize", resizeCanvas);
+      }).__cleanupResize = () => {
+        window.removeEventListener("resize", resizeCanvas);
+        resizeObserver?.disconnect();
+      };
     }, 120);
 
     return () => {
@@ -786,28 +856,27 @@ export const AgenticTourOverlay: React.FC<AgenticTourOverlayProps> = ({
         className="fixed inset-0 pointer-events-none z-[81]"
       />
 
-      {/* 2. Live Typewriter Character-by-Character Ghost Overlay */}
+      {/* 2. Live Typewriter Character-by-Character Ghost Overlay (Pooled Direct DOM Refs) */}
       <div className="fixed inset-0 pointer-events-none z-[82] overflow-hidden">
-        {textGhosts.map((ghost) => (
+        {Array.from({ length: TEXT_GHOST_POOL_SIZE }).map((_, idx) => (
           <div
-            key={ghost.id}
-            style={{
-              position: "fixed",
-              left: `${ghost.rect.left}px`,
-              top: `${ghost.rect.top}px`,
-              width: `${ghost.rect.width + 12}px`,
-              fontFamily: ghost.style.fontFamily,
-              fontSize: ghost.style.fontSize,
-              fontWeight: ghost.style.fontWeight,
-              lineHeight: ghost.style.lineHeight,
-              letterSpacing: ghost.style.letterSpacing,
-              textTransform: ghost.style.textTransform as React.CSSProperties["textTransform"],
-              textAlign: ghost.style.textAlign as React.CSSProperties["textAlign"],
-              color: ghost.style.color,
+            key={idx}
+            ref={(el) => {
+              textGhostBoxRefs.current[idx] = el;
             }}
-            className="pointer-events-none"
+            style={{
+              display: "none",
+              position: "fixed",
+              top: 0,
+              left: 0,
+            }}
+            className="pointer-events-none will-change-transform"
           >
-            <span>{ghost.visibleText}</span>
+            <span
+              ref={(el) => {
+                textGhostSpanRefs.current[idx] = el;
+              }}
+            />
             <span className="swarm-caret" aria-hidden="true" />
           </div>
         ))}

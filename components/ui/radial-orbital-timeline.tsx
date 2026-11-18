@@ -4,6 +4,7 @@ import { ArrowRight, Link, Zap } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { getDevicePerfProfile, useElementVisibility } from "@/src/utils/devicePerf";
 
 export interface TimelineItem {
   id: number;
@@ -41,6 +42,8 @@ export function RadialOrbitalTimeline({
   const containerRef = useRef<HTMLDivElement>(null);
   const orbitRef = useRef<HTMLDivElement>(null);
   const nodeRefs = useRef<Record<number, HTMLDivElement | null>>({});
+  const isVisible = useElementVisibility(containerRef, "150px");
+  const perf = getDevicePerfProfile();
 
   const handleContainerClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (e.target === containerRef.current || e.target === orbitRef.current) {
@@ -106,23 +109,21 @@ export function RadialOrbitalTimeline({
   };
 
   useEffect(() => {
-    let rotationTimer: any;
-
-    if (autoRotate && viewMode === "orbital") {
-      rotationTimer = setInterval(() => {
-        setRotationAngle((prev) => {
-          const newAngle = (prev + 0.3) % 360;
-          return Number(newAngle.toFixed(3));
-        });
-      }, 50);
+    if (!isVisible || !autoRotate || viewMode !== "orbital" || perf.prefersReducedMotion) {
+      return;
     }
 
+    const rotationTimer = setInterval(() => {
+      setRotationAngle((prev) => {
+        const newAngle = (prev + 0.3) % 360;
+        return Number(newAngle.toFixed(3));
+      });
+    }, 50);
+
     return () => {
-      if (rotationTimer) {
-        clearInterval(rotationTimer);
-      }
+      clearInterval(rotationTimer);
     };
-  }, [autoRotate, viewMode]);
+  }, [isVisible, autoRotate, viewMode, perf.prefersReducedMotion]);
 
   const calculateNodePosition = (index: number, total: number) => {
     const angle = ((index / total) * 360 + rotationAngle) % 360;

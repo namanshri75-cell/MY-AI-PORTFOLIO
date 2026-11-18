@@ -27,6 +27,7 @@ import {
   Cpu,
   Radio
 } from "lucide-react";
+import { getDevicePerfProfile, useElementVisibility } from "../utils/devicePerf";
 
 export interface WorkflowNode {
   id: number;
@@ -570,27 +571,33 @@ export const LabExperimentsSection: React.FC = () => {
   const [copiedJson, setCopiedJson] = useState<boolean>(false);
   const [pulseLogs, setPulseLogs] = useState<Array<{ timestamp: string; step: string; message: string; duration: string }>>([]);
 
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const isSectionVisible = useElementVisibility(sectionRef, "150px");
+  const perf = getDevicePerfProfile();
+
   const currentPreset = WORKFLOW_PRESETS[activePresetIndex];
   const selectedNode = currentPreset.nodes.find((n) => n.id === selectedNodeId) || currentPreset.nodes[0];
 
-  // Auto-rotation effect
+  // Auto-rotation effect — pauses completely when scrolled off-screen or tab hidden
   useEffect(() => {
+    if (!isSectionVisible || !isRotating || isExecutingPulse || viewMode !== "orbital" || perf.prefersReducedMotion) {
+      return;
+    }
+
     let animId: number;
     let lastTime = performance.now();
 
     const animate = (currentTime: number) => {
-      const dt = (currentTime - lastTime) / 1000;
+      const dt = Math.min(0.05, (currentTime - lastTime) / 1000);
       lastTime = currentTime;
 
-      if (isRotating && !isExecutingPulse && viewMode === "orbital") {
-        setRotationAngle((prev) => (prev + dt * 14 * rotationSpeed) % 360);
-      }
+      setRotationAngle((prev) => (prev + dt * 14 * rotationSpeed) % 360);
       animId = requestAnimationFrame(animate);
     };
 
     animId = requestAnimationFrame(animate);
     return () => cancelAnimationFrame(animId);
-  }, [isRotating, isExecutingPulse, rotationSpeed, viewMode]);
+  }, [isSectionVisible, isRotating, isExecutingPulse, rotationSpeed, viewMode, perf.prefersReducedMotion]);
 
   // Execute workflow pulse simulation
   const handleTriggerPulse = () => {
@@ -652,6 +659,7 @@ export const LabExperimentsSection: React.FC = () => {
   return (
     <section 
       id="lab" 
+      ref={sectionRef}
       className="relative py-20 lg:py-28 w-full border-t border-amber-500/20 bg-[#040406] overflow-hidden"
     >
       {/* Background Ambience */}

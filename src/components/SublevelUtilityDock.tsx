@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { FileDown, Film, MousePointer2 } from "lucide-react";
 import { generateResumePDF } from "../utils/resumePdf";
+import { PWAInstallButton } from "./PWAInstallButton";
 
 interface SublevelUtilityDockProps {
   onSwitchToNetflix: () => void;
@@ -132,6 +133,9 @@ export const SublevelUtilityDock: React.FC<SublevelUtilityDockProps> = ({
           <FileDown className="w-3.5 h-3.5 text-amber-400" />
           <span className="hidden lg:inline">RESUME</span>
         </button>
+
+        {/* Optional PWA Install Button (renders only when installable or on iOS Safari) */}
+        <PWAInstallButton />
 
         {/* Switch to Netflix View */}
         <button

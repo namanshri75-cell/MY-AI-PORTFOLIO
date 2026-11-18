@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
+import { getDevicePerfProfile } from "../utils/devicePerf";
 
 interface Hero3DCanvasProps {
   interactive?: boolean;
@@ -14,8 +15,8 @@ export const Hero3DCanvas: React.FC<Hero3DCanvasProps> = ({ interactive = true }
     const container = containerRef.current;
     if (!container) return;
 
-    // Check prefers-reduced-motion
-    const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const perf = getDevicePerfProfile();
+    const prefersReducedMotion = perf.prefersReducedMotion;
 
     // Scene, Camera, Renderer
     const scene = new THREE.Scene();
@@ -29,11 +30,11 @@ export const Hero3DCanvas: React.FC<Hero3DCanvasProps> = ({ interactive = true }
 
     const renderer = new THREE.WebGLRenderer({
       alpha: true,
-      antialias: true,
+      antialias: perf.enableAntialias,
       powerPreference: "high-performance",
     });
     renderer.setSize(container.clientWidth, container.clientHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    renderer.setPixelRatio(perf.maxDpr);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.1;
 
@@ -155,8 +156,8 @@ export const Hero3DCanvas: React.FC<Hero3DCanvasProps> = ({ interactive = true }
     const neuralLines = new THREE.LineSegments(linesGeo, linesMat);
     masterGroup.add(neuralLines);
 
-    // 4. Floating Particles (Data Dust)
-    const particleCount = 180;
+    // 4. Floating Particles (Data Dust) — adaptive count per device tier
+    const particleCount = perf.tier === "low" ? 70 : perf.tier === "balanced" ? 120 : 180;
     const particlePositions = new Float32Array(particleCount * 3);
     for (let i = 0; i < particleCount * 3; i += 3) {
       particlePositions[i] = (Math.random() - 0.5) * 12;
@@ -229,11 +230,13 @@ export const Hero3DCanvas: React.FC<Hero3DCanvasProps> = ({ interactive = true }
 
     setIsLoaded(true);
 
-    // Animation Loop
-    let animationFrameId: number;
-    let clock = new THREE.Clock();
+    // Animation Loop with IntersectionObserver & Visibility Auto-Pause
+    let animationFrameId = 0;
+    let isLoopActive = true;
+    const clock = new THREE.Clock();
 
     const animate = () => {
+      if (!isLoopActive) return;
       animationFrameId = requestAnimationFrame(animate);
 
       const elapsedTime = clock.getElapsedTime();
@@ -265,10 +268,42 @@ export const Hero3DCanvas: React.FC<Hero3DCanvasProps> = ({ interactive = true }
       renderer.render(scene, camera);
     };
 
+    const updateActivity = (shouldRun: boolean) => {
+      if (shouldRun === isLoopActive) return;
+      isLoopActive = shouldRun;
+      if (isLoopActive) {
+        clock.start();
+        cancelAnimationFrame(animationFrameId);
+        animate();
+      } else {
+        clock.stop();
+        cancelAnimationFrame(animationFrameId);
+      }
+    };
+
+    let inViewport = true;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]) {
+          inViewport = entries[0].isIntersecting;
+          updateActivity(inViewport && !document.hidden);
+        }
+      },
+      { rootMargin: "120px", threshold: 0.01 }
+    );
+    io.observe(container);
+
+    const onVisChange = () => {
+      updateActivity(inViewport && !document.hidden);
+    };
+    document.addEventListener("visibilitychange", onVisChange);
+
     animate();
 
     // Cleanup
     return () => {
+      io.disconnect();
+      document.removeEventListener("visibilitychange", onVisChange);
       window.removeEventListener("mousemove", handleMouseMove);
       window.removeEventListener("touchmove", handleTouchMove);
       resizeObserver.disconnect();

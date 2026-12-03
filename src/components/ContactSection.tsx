@@ -28,9 +28,10 @@ export const ContactSection: React.FC = () => {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitted, setSubmitted] = useState(false);
   const [submittedName, setSubmittedName] = useState("");
+  const [pushbulletDelivered, setPushbulletDelivered] = useState(false);
   const [copiedEmail, setCopiedEmail] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [channelMode, setChannelMode] = useState<"terminal" | "form">("terminal");
+  const [channelMode, setChannelMode] = useState<"terminal" | "form">("form");
   const [terminalInput, setTerminalInput] = useState("");
   const [terminalHistory, setTerminalHistory] = useState<Array<{ type: "input" | "output"; text: string }>>([
     { type: "output", text: "SUBLEVEL TERMINAL OS v2.4 [Candidate Direct Uplink]" },
@@ -64,10 +65,11 @@ export const ContactSection: React.FC = () => {
     setIsSubmitting(true);
 
     try {
-      await dispatchContactSubmission({
+      const result = await dispatchContactSubmission({
         name: formData.name.trim(),
         email: formData.email.trim(),
         message: formData.message.trim(),
+        source: "form",
       });
 
       confetti({
@@ -77,11 +79,13 @@ export const ContactSection: React.FC = () => {
         colors: ["#d4af37", "#ffd700", "#ffffff"],
       });
 
+      setPushbulletDelivered(result.pushbulletSent);
       setSubmittedName(formData.name.trim());
       setSubmitted(true);
       setFormData({ name: "", email: "", message: "" });
     } catch (err) {
       console.error("Submission failed:", err);
+      setPushbulletDelivered(false);
       setSubmittedName(formData.name.trim());
       setSubmitted(true);
     } finally {
@@ -131,10 +135,11 @@ export const ContactSection: React.FC = () => {
     } else if (lower.startsWith("send ")) {
       const msg = cmd.slice(5).trim();
       try {
-        await dispatchContactSubmission({
+        const result = await dispatchContactSubmission({
           name: "Recruiter Terminal Uplink",
           email: "terminal@sublevel.recruiter",
           message: msg,
+          source: "terminal",
         });
         confetti({
           particleCount: 40,
@@ -144,7 +149,12 @@ export const ContactSection: React.FC = () => {
         });
         setTerminalHistory((prev) => [
           ...prev,
-          { type: "output", text: `[TRANSMITTED] Note successfully queued for Naman: "${msg}"` },
+          {
+            type: "output",
+            text: result.pushbulletSent
+              ? `[PUSHBULLET DISPATCHED] Instant alert sent to Naman: "${msg}"`
+              : `[TRANSMITTED] Note queued for Naman: "${msg}"`,
+          },
         ]);
       } catch {
         setTerminalHistory((prev) => [
@@ -321,7 +331,10 @@ export const ContactSection: React.FC = () => {
                     Message Sent Successfully!
                   </h3>
                   <p className="text-sm 2xl:text-base text-neutral-300 max-w-md mx-auto mb-8 leading-relaxed font-sans">
-                    Thank you, <span className="text-amber-300 font-semibold">{submittedName || "there"}</span>. Your message has been received and saved. I will get back to you shortly.
+                    Thank you, <span className="text-amber-300 font-semibold">{submittedName || "there"}</span>.{" "}
+                    {pushbulletDelivered
+                      ? "An instant Pushbullet notification has been sent directly to my device. I will get back to you shortly."
+                      : "Your message has been received and saved. I will get back to you shortly."}
                   </p>
                   <div className="flex flex-wrap items-center justify-center gap-3">
                     <a

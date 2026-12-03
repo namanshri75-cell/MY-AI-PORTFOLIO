@@ -165,26 +165,91 @@ export async function sendInquiryToWebhook(
 }
 
 /**
+ * Dispatches an instant Pushbullet notification through our server-side proxy (/api/contact/pushbullet)
+ * so the Pushbullet access token never touches the browser.
+ */
+export async function sendPushbulletNotification(inquiry: {
+  name: string;
+  email: string;
+  message: string;
+  source?: "form" | "terminal";
+}): Promise<{ sent: boolean; configured: boolean; error?: string }> {
+  try {
+    const response = await fetch("/api/contact/pushbullet", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        name: inquiry.name,
+        email: inquiry.email,
+        message: inquiry.message,
+        source: inquiry.source ?? "form",
+      }),
+    });
+
+    const data = (await response.json().catch(() => null)) as {
+      ok?: boolean;
+      configured?: boolean;
+      error?: string;
+    } | null;
+
+    if (response.ok && data?.ok) {
+      return { sent: true, configured: true };
+    }
+
+    return {
+      sent: false,
+      configured: data?.configured ?? response.status !== 503,
+      error: data?.error || "Pushbullet notification could not be delivered.",
+    };
+  } catch {
+    return {
+      sent: false,
+      configured: false,
+      error: "Unable to reach the notification server.",
+    };
+  }
+}
+
+/**
  * Universal dispatcher:
  * 1. Records submission locally so no message is ever lost.
- * 2. Dispatches to SheetMonkey / configured webhook endpoint.
+ * 2. Sends instant Pushbullet alert via server-side /api/contact/pushbullet.
+ * 3. Dispatches to SheetMonkey / configured webhook endpoint.
  */
-export async function dispatchContactSubmission(
-  inquiry: { name: string; email: string; message: string }
-): Promise<{ success: boolean; sheetUpdated: boolean }> {
+export async function dispatchContactSubmission(inquiry: {
+  name: string;
+  email: string;
+  message: string;
+  source?: "form" | "terminal";
+}): Promise<{
+  success: boolean;
+  sheetUpdated: boolean;
+  pushbulletSent: boolean;
+  pushbulletConfigured: boolean;
+  pushbulletError?: string;
+}> {
   // Always save locally first
   saveLocalSubmission(inquiry);
 
   const target = getSavedSpreadsheetTarget();
-  let sheetUpdated = false;
 
-  if (target && target.startsWith("http")) {
-    try {
-      sheetUpdated = await sendInquiryToWebhook(target, inquiry);
-    } catch (err) {
-      console.warn("Webhook transmission error:", err);
-    }
-  }
+  const [sheetResult, pbResult] = await Promise.all([
+    target && target.startsWith("http")
+      ? sendInquiryToWebhook(target, inquiry).catch((err) => {
+          console.warn("Webhook transmission error:", err);
+          return false;
+        })
+      : Promise.resolve(false),
+    sendPushbulletNotification(inquiry),
+  ]);
 
-  return { success: true, sheetUpdated };
+  return {
+    success: true,
+    sheetUpdated: sheetResult,
+    pushbulletSent: pbResult.sent,
+    pushbulletConfigured: pbResult.configured,
+    pushbulletError: pbResult.error,
+  };
 }

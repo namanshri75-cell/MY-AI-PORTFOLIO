@@ -6,6 +6,7 @@ import { Card } from "@/components/ui/card"
 import { Spotlight } from "@/components/ui/spotlight"
 import { ZoomIn, ZoomOut, RotateCcw } from "lucide-react"
 import { getDevicePerfProfile, useElementVisibility } from "@/src/utils/devicePerf"
+import GlowCursor from "@/components/ui/glow-cursor"
 
 export interface SplineSceneBasicProps {
   className?: string
@@ -159,21 +160,38 @@ export function SplineSceneBasic({
         </button>
       </div>
 
-      {/* Full-bleed Spline 3D Scene */}
+      {/* Full-bleed Spline 3D Scene with Interactive WebGL2 GlowCursor */}
       <div
         ref={containerRef}
         className="w-full h-full relative overflow-hidden flex items-center justify-center"
       >
-        <div
-          className="w-full h-full relative transition-transform duration-200 ease-out origin-center cursor-grab active:cursor-grabbing"
-          style={{ transform: `scale(${zoom})` }}
+        <GlowCursor
+          color="#fbbf24"
+          secondaryColor="#d97706"
+          intensity={1.3}
+          trailWidth={3}
+          linger={1.4}
+          glow={1.2}
+          hotspot={0.85}
+          clickBurst
+          theme="dark"
+          quality={perf.tier === "low" ? "low" : perf.tier === "balanced" ? "medium" : "high"}
+          maxDevicePixelRatio={perf.canvasDprCap}
+          enabled={isVisible}
+          canvasZIndex={20}
+          className="w-full h-full"
         >
-          <SplineScene
-            scene={scene}
-            className="w-full h-full"
-            onLoad={handleSplineLoad}
-          />
-        </div>
+          <div
+            className="w-full h-full relative transition-transform duration-200 ease-out origin-center cursor-grab active:cursor-grabbing"
+            style={{ transform: `scale(${zoom})` }}
+          >
+            <SplineScene
+              scene={scene}
+              className="w-full h-full"
+              onLoad={handleSplineLoad}
+            />
+          </div>
+        </GlowCursor>
       </div>
     </Card>
   )
